@@ -9,6 +9,7 @@ Se encargan de los mecanismos de creación de objetos.
 # Estructurales
 Se encargan de cómo ensamblar clases y objetos en estructuras más grandes.
 * Decorator
+* Facade
 
 # Comportamiento
 Se encargan de la comunicación, interacción y asignación de responsabilidades entre objetos.
