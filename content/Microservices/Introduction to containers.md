@@ -2,6 +2,9 @@
 tags:
   - microservices
   - containers
+words:
+  2026-11-26: 254
+NextNote: "[[Docker fundamentals]]"
 ---
 ## Containers for microservices
 * Containers package an application with ==all the dependencies it needs to run==. This ensures the app behaves consistently across any computing environment.

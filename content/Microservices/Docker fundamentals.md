@@ -4,6 +4,9 @@ tags:
   - docker
   - microservices
   - networking
+words:
+  2026-12-03: 609
+PrevNote: "[[Introduction to containers]]"
 ---
 ## Docker's role in container management
 * Lightweight, portable containers with dependencies
