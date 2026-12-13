@@ -13,6 +13,8 @@ jobs:
     steps:
       - name: 🚚 Get latest code
         uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
       - name: 🛠️ Install Node and build site
         uses: actions/setup-node@v5
