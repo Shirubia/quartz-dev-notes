@@ -47,6 +47,8 @@ export default (() => {
     const modified = isArticle ? realDate(fileData, "modified")?.toISOString() : undefined
 
     const usesCustomOgImage = ctx.cfg.plugins.emitters.some((e) => e.name === "CustomOgImages")
+    // the Fonts plugin (configuration.fonts, on by default) loads the fonts itself
+    const fontsPluginOn = ctx.cfg.plugins.emitters.some((e) => e.name === "Fonts")
     const ogImageDefaultPath = `https://${cfg.baseUrl}/static/og-image.png`
 
     const coreStylesheet = css[0]?.content
@@ -63,7 +65,7 @@ export default (() => {
           <link rel="preload" href={coreScript.src} as="script" />
         )}
         {cfg.theme.cdnCaching &&
-          (cfg.theme.fontOrigin === "googleFonts" || cfg.theme.fontOrigin === "upsetFonts") && (
+          (cfg.theme.fontOrigin === "googleFonts" || cfg.theme.fontOrigin === "upsetFonts") && !fontsPluginOn && (
             <>
               {cfg.theme.fontOrigin === "googleFonts" ? (
                 <>

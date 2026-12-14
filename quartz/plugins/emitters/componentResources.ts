@@ -207,15 +207,12 @@ function addGlobalPageResources(ctx: BuildCtx, componentResources: ComponentReso
     `)
   } else if (analytics?.provider === "tinylytics") {
     componentResources.afterDOMLoaded.push(`
+      // Counts the first page when it loads and each later page itself (it watches
+      // history.pushState and Back/Forward), so no nav listener here.
       const tinylyticsScript = document.createElement('script');
-      tinylyticsScript.src = 'https://tinylytics.app/embed/' + encodeURIComponent(${js(analytics.siteId)}) + '.js?spa';
+      tinylyticsScript.src = 'https://tinylytics.app/js/script.js';
+      tinylyticsScript.setAttribute('data-site', ${js(analytics.siteId)});
       tinylyticsScript.defer = true;
-      tinylyticsScript.onload = () => {
-        window.tinylytics.triggerUpdate();
-        document.addEventListener('nav', () => {
-          window.tinylytics.triggerUpdate();
-        });
-      };
 
       document.head.appendChild(tinylyticsScript);
     `)
@@ -237,15 +234,15 @@ function addGlobalPageResources(ctx: BuildCtx, componentResources: ComponentReso
     componentResources.afterDOMLoaded.push(`
       const _paq = window._paq = window._paq || [];
 
-      // Track SPA navigation
+      // Every page view, the first one included: both routers dispatch a nav when the page
+      // loads, so a trackPageView here as well counted the first page twice.
       // https://developer.matomo.org/guides/spa-tracking
       document.addEventListener("nav", () => {
-        _paq.push(['setCustomUrl', location.pathname]);
+        _paq.push(['setCustomUrl', location.href]);
         _paq.push(['setDocumentTitle', document.title]);
         _paq.push(['trackPageView']);
       });
 
-      _paq.push(['trackPageView']);
       _paq.push(['enableLinkTracking']);
       (function() {
         const u = "//" + ${js(analytics.host)} + "/";
@@ -314,8 +311,10 @@ export const ComponentResources: QuartzEmitterPlugin = () => {
       // component specific scripts and styles
       const componentResources = getComponentResources(ctx)
       let googleFontsStyleSheet = ""
-      if (cfg.theme.fontOrigin === "local") {
-        // let the user do it themselves in css
+      // the Fonts plugin (configuration.fonts, on by default) loads the fonts itself
+      const fontsPluginOn = ctx.cfg.plugins.emitters.some((e) => e.name === "Fonts")
+      if (cfg.theme.fontOrigin === "local" || fontsPluginOn) {
+        // nothing to load here: the user provides the fonts in css, or the Fonts plugin loads them
       } else if (
         (cfg.theme.fontOrigin === "googleFonts" || cfg.theme.fontOrigin === "upsetFonts") &&
         !cfg.theme.cdnCaching

@@ -64,7 +64,25 @@ export const fontsDefaults: Record<string, unknown> = {
   h5: undefined,
   h6: undefined,
   useThemeFonts: true,
-  fontOrigin: "googleFonts",
+  // unset: follows configuration.theme (see fontOriginOf)
+  fontOrigin: undefined,
+}
+
+type FontOrigin = NonNullable<FontsConfig["fontOrigin"]>
+type ThemeFontSettings = { fontOrigin?: string; cdnCaching?: boolean } | undefined
+
+const themeOf = (ctx: BuildCtx | undefined) => ctx?.cfg?.configuration?.theme as ThemeFontSettings
+
+/**
+ * Where the fonts load from: `fontOrigin`, or, unset, what `configuration.theme` says
+ * (`fontOrigin: local` → nothing, `cdnCaching: false` → downloaded at build time, else Google
+ * Fonts). While this plugin is on it loads every font, and Quartz itself loads none (#2741).
+ */
+export function fontOriginOf(options: FontsConfig, theme: ThemeFontSettings): FontOrigin {
+  if (options.fontOrigin) return options.fontOrigin
+  if (theme?.fontOrigin === "local") return "local"
+  if (theme?.cdnCaching === false) return "selfHosted"
+  return "googleFonts"
 }
 
 // ---- font registry (theme plugins) -------------------------------------------
@@ -371,7 +389,7 @@ export function buildUnlayeredCSS(
 
 export const Fonts: QuartzEmitterPlugin<FontsConfig> = (userOpts) => {
   const options: FontsConfig = { ...fontsDefaults, ...userOpts }
-  if (options.fontOrigin === "googleFonts") validate(options)
+  if (options.fontOrigin === undefined || options.fontOrigin === "googleFonts") validate(options)
 
   return {
     name: "Fonts",
@@ -386,39 +404,19 @@ export const Fonts: QuartzEmitterPlugin<FontsConfig> = (userOpts) => {
       if (unlayered) css.push({ content: unlayered, inline: true })
 
       let additionalHead: unknown[] = []
-      // Quartz's <Head> already links configuration.theme.typography from Google Fonts when
-      // theme.cdnCaching is on; only add a link for fonts configured here on top of that.
-      const theme = ctx?.cfg?.configuration?.theme as
-        { cdnCaching?: boolean; fontOrigin?: string } | undefined
-      const headLinksTypography =
-        theme?.cdnCaching === true &&
-        (theme?.fontOrigin === "googleFonts" || theme?.fontOrigin === "upsetFonts")
-      const overridesTypography = (
-        ["title", "header", "body", "code", "interface", ...HEADING_LEVELS] as const
-      ).some((k) => options[k] !== undefined)
-      if (
-        (options.fontOrigin === "googleFonts" || options.fontOrigin === "upsetFonts") &&
-        (!headLinksTypography || overridesTypography)
-      ) {
-        const href = googleFontHref(resolveFontSpecs(options, typography), options.fontOrigin)
-        const provider =
-          options.fontOrigin === "upsetFonts" ? "fonts.upset.dev" : "fonts.googleapis.com"
-        const gstaticOrigin =
-          options.fontOrigin === "googleFonts"
-            ? [
-                h("link", {
-                  rel: "preconnect",
-                  href: "https://fonts.gstatic.com",
-                  crossOrigin: "anonymous",
-                }),
-              ]
-            : []
+      const origin = fontOriginOf(options, themeOf(ctx))
+      if (origin === "googleFonts") {
+        const href = googleFontHref(resolveFontSpecs(options, typography))
         additionalHead = [
-          h("link", { rel: "preconnect", href: `https://${provider}` }),
-          ...gstaticOrigin,
+          h("link", { rel: "preconnect", href: "https://fonts.googleapis.com" }),
+          h("link", {
+            rel: "preconnect",
+            href: "https://fonts.gstatic.com",
+            crossOrigin: "anonymous",
+          }),
           h("link", { rel: "stylesheet", href }),
         ]
-      } else if (options.fontOrigin === "selfHosted") {
+      } else if (origin === "selfHosted") {
         // Relative to the page so it works on localhost and under a base path (#2547).
         additionalHead = [
           (fileData: { slug?: string }) =>
@@ -431,7 +429,7 @@ export const Fonts: QuartzEmitterPlugin<FontsConfig> = (userOpts) => {
       return { css, js: [], additionalHead: additionalHead as never }
     },
     async emit(ctx) {
-      if (options.fontOrigin !== "selfHosted") return []
+      if (fontOriginOf(options, themeOf(ctx)) !== "selfHosted") return []
       const href = googleFontHref(resolveFontSpecs(options, readConfiguredTypography(ctx)))
       const res = await fetch(href)
       if (!res.ok)

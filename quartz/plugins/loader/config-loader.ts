@@ -31,6 +31,7 @@ import {
   getPluginEntryPoint,
   toFileUrl,
   isLocalSource,
+  linkPeerDependencies,
 } from "./gitLoader"
 import { loadComponentsFromPackage } from "./componentLoader"
 import { attributeComponentExport, shortPluginName } from "../../components/attribution"
@@ -50,6 +51,16 @@ import {
 } from "../builtins"
 import { registerPluginOrigin, reportError, warn } from "../../util/diagnostics"
 import { firstPluginFrame } from "../../util/trace"
+import { currentLockfilePath } from "../../cli/lockfile-path.js"
+import {
+  ensureNpmPlugin,
+  isHostDependency,
+  isPinnedNpmPluginInstalled,
+  npmPackageName,
+  npmPluginDir,
+  readNpmLockEntry,
+  removeNpmPlugin,
+} from "../../cli/npm-plugins.js"
 import {
   checkQuartzRequirement,
   describeDeprecation,
@@ -159,6 +170,22 @@ interface DependencyValidationResult {
   warnings: string[]
 }
 
+/** The pipeline stages a plugin's `order` decides its place in (a component has none). */
+const ORDERED_STAGES = ["transformer", "filter", "emitter", "pageType"] as const
+
+/**
+ * Whether `order` decides between the two plugins: they run in a stage they share (all
+ * transformers run before any filter or emitter, whatever their order). Without a category on
+ * either side the stage is unknown, and they are compared.
+ */
+function sameStage(a: PluginManifest, b: PluginManifest | undefined): boolean {
+  if (!a.category || !b?.category) return true
+  const stagesOfB = [b.category].flat()
+  return [a.category]
+    .flat()
+    .some((c) => stagesOfB.includes(c) && (ORDERED_STAGES as readonly string[]).includes(c))
+}
+
 export function validateDependencies(
   entries: PluginJsonEntry[],
   manifests: Map<string, PluginManifest>,
@@ -229,7 +256,7 @@ export function validateDependencies(
       const depManifest = manifests.get(dep)
       const depOrder = depEntry.order ?? depManifest?.defaultOrder ?? 50
 
-      if (pluginOrder < depOrder) {
+      if (pluginOrder < depOrder && sameStage(manifest, depManifest)) {
         errors.push(
           `Plugin "${pluginName}" (order: ${pluginOrder}) depends on "${depName}" (order: ${depOrder}), ` +
             `but "${pluginName}" is configured to run first. Either increase "${pluginName}"'s order above ${depOrder} ` +
@@ -287,9 +314,20 @@ export function validateDependencies(
  * so their init(options) and entry-module side effects never ran.)
  */
 async function importPluginModule(spec: ReturnType<typeof parsePluginSource>) {
-  return spec.npmPackage
+  return spec.npmPackage && !isPinnedNpm(spec)
     ? await import(spec.name)
     : await import(toFileUrl(getPluginEntryPoint(spec.name)))
+}
+
+const PLUGINS_DIR = path.join(process.cwd(), ".quartz", "plugins")
+
+/**
+ * An npm plugin pinned in quartz.lock.json and installed in .quartz/plugins/@scope/name, because
+ * package.json doesn't list it (see cli/npm-plugins.js). One that package.json lists loads from
+ * node_modules.
+ */
+function isPinnedNpm(spec: ReturnType<typeof parsePluginSource>): boolean {
+  return !!spec.npmPackage && isPinnedNpmPluginInstalled(npmPackageName(spec.name), PLUGINS_DIR)
 }
 
 async function resolvePluginManifest(source: PluginSource): Promise<PluginManifest | null> {
@@ -305,7 +343,7 @@ async function readManifestFromPackageJson(source: PluginSource): Promise<Plugin
   try {
     const gitSpec = parsePluginSource(source)
     let pkgPath: string
-    if (gitSpec.npmPackage) {
+    if (gitSpec.npmPackage && !isPinnedNpm(gitSpec)) {
       pkgPath = fileURLToPath(import.meta.resolve(`${gitSpec.name}/package.json`))
     } else {
       const pluginDir = path.join(process.cwd(), ".quartz", "plugins", gitSpec.name)
@@ -422,6 +460,19 @@ export async function loadQuartzConfig(
     try {
       const gitSpec = parsePluginSource(entry.source)
       if (gitSpec.npmPackage) {
+        // npm plugins package.json doesn't list: installed at the version quartz.lock.json pins
+        // (the latest when it pins none), as a missing Git plugin is cloned below
+        const name = npmPackageName(gitSpec.name)
+        if (isHostDependency(name)) {
+          // package.json wins: a copy left from when it was pinned would shadow its components
+          removeNpmPlugin(name, PLUGINS_DIR)
+          continue
+        }
+        const installed = ensureNpmPlugin(name, {
+          lockEntry: readNpmLockEntry(name, currentLockfilePath()),
+          pluginsDir: PLUGINS_DIR,
+        })
+        if (installed) linkPeerDependencies(npmPluginDir(name, PLUGINS_DIR))
         continue
       }
       const result = await installPlugin(gitSpec, { verbose: false })

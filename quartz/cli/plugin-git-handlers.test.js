@@ -229,7 +229,15 @@ describe("plugin commands with an extending config", () => {
   const site = () => {
     const dir = path.join(root, "site")
     fs.mkdirSync(dir, { recursive: true })
-    fs.writeFileSync(path.join(dir, "package.json"), `{ "name": "site", "version": "5.3.0" }`)
+    // the default plugins are Quartz's dependencies, as in Quartz's own package.json
+    fs.writeFileSync(
+      path.join(dir, "package.json"),
+      JSON.stringify({
+        name: "site",
+        version: "5.3.0",
+        dependencies: { "@quartz-community/graph": "^1", "@quartz-community/comments": "^1" },
+      }),
+    )
     fs.writeFileSync(
       path.join(dir, "quartz.config.default.yaml"),
       [
@@ -292,5 +300,124 @@ describe("plugin commands with an extending config", () => {
     assert.match(output, /comes from the configuration/)
     assert.strictEqual(status, 1)
     assert.doesNotMatch(read(dir), /comments/)
+  })
+})
+
+describe("plugin install --latest with a plugin that can't be updated", () => {
+  const cli = path.resolve(import.meta.dirname, "..", "bootstrap-cli.mjs")
+  // A Git plugin whose repository no longer has the configured subdirectory (an old
+  // quartz-themes entry: the repository moved its plugin out of `plugin/`).
+  const site = (enabled) => {
+    const repo = path.join(root, "repo")
+    fs.mkdirSync(repo, { recursive: true })
+    fs.writeFileSync(path.join(repo, "README.md"), "no plugin/ here\n")
+    const git = (args) => execSync(`git ${args}`, { cwd: repo, stdio: "ignore", timeout: 30_000 })
+    git("init -q -b main")
+    git("-c user.name=t -c user.email=t@t add .")
+    git("-c user.name=t -c user.email=t@t commit -q -m init")
+    const url = pathToFileURL(repo).href
+    const dir = path.join(root, "site")
+    fs.mkdirSync(path.join(dir, ".quartz", "plugins", "old-theme"), { recursive: true })
+    fs.writeFileSync(path.join(dir, "package.json"), `{ "name": "site", "version": "5.3.1" }`)
+    fs.writeFileSync(
+      path.join(dir, "quartz.config.yaml"),
+      YAML.stringify({
+        configuration: { pageTitle: "t" },
+        plugins: [{ source: { name: "old-theme", repo: url, subdir: "plugin" }, enabled }],
+      }),
+    )
+    fs.writeFileSync(
+      path.join(dir, "quartz.lock.json"),
+      JSON.stringify({
+        version: "1.0.0",
+        plugins: {
+          "old-theme": {
+            source: url,
+            resolved: url,
+            subdir: "plugin",
+            commit: "0000000000000000000000000000000000000000",
+            installedAt: "2026-01-01T00:00:00.000Z",
+          },
+        },
+      }),
+    )
+    return dir
+  }
+  const run = (dir) => {
+    const result = spawnSync(process.execPath, [cli, "plugin", "install", "--latest"], {
+      cwd: dir,
+      encoding: "utf-8",
+      timeout: 60_000,
+      env: { ...process.env, QUARTZ_CONFIG_PATH: "" },
+    })
+    return { output: result.stdout + result.stderr, status: result.status }
+  }
+
+  test("a disabled plugin only warns: the build doesn't load it", () => {
+    const { output, status } = run(site(false))
+    assert.match(output, /Could not update old-theme \(disabled/)
+    assert.match(output, /npx quartz plugin remove old-theme/)
+    assert.strictEqual(status, 0)
+  })
+
+  test("an enabled plugin fails the update", () => {
+    const { output, status } = run(site(true))
+    assert.match(output, /Failed to update old-theme/)
+    assert.strictEqual(status, 1)
+  })
+})
+
+describe("plugin commands with --config elsewhere", () => {
+  const cli = path.resolve(import.meta.dirname, "..", "bootstrap-cli.mjs")
+  const run = (cwd, args) =>
+    spawnSync(process.execPath, [cli, ...args], {
+      cwd,
+      encoding: "utf-8",
+      timeout: 60_000,
+      env: { ...process.env, QUARTZ_CONFIG_PATH: "" },
+    })
+
+  test("-C reads and writes that config and the quartz.lock.json next to it", () => {
+    const quartz = path.join(root, "quartz")
+    fs.mkdirSync(quartz, { recursive: true })
+    fs.writeFileSync(path.join(quartz, "package.json"), `{ "name": "q", "version": "5.3.0" }`)
+    fs.writeFileSync(path.join(quartz, "quartz.config.default.yaml"), "plugins: []\n")
+    // a site repository outside Quartz: content, config and lockfile only
+    const site = path.join(root, "site")
+    fs.mkdirSync(site, { recursive: true })
+    fs.writeFileSync(path.join(site, "quartz.config.yaml"), "extends: default\n")
+    const plugin = path.join(root, "my-plugin")
+    fs.mkdirSync(plugin, { recursive: true })
+    fs.writeFileSync(
+      path.join(plugin, "package.json"),
+      `{ "name": "my-plugin", "version": "1.0.0" }`,
+    )
+    // pre-built, so `add` doesn't build it
+    fs.mkdirSync(path.join(plugin, "dist"))
+    fs.writeFileSync(path.join(plugin, "dist", "index.js"), "export {}\n")
+    fs.writeFileSync(path.join(plugin, "dist", "index.d.ts"), "export {}\n")
+
+    const result = run(quartz, [
+      "plugin",
+      "add",
+      plugin,
+      "-C",
+      path.join(site, "quartz.config.yaml"),
+    ])
+    assert.strictEqual(result.status, 0, result.stdout + result.stderr)
+    const lock = JSON.parse(fs.readFileSync(path.join(site, "quartz.lock.json"), "utf-8"))
+    assert.strictEqual(lock.plugins["my-plugin"]?.commit, "local")
+    assert.ok(!fs.existsSync(path.join(quartz, "quartz.lock.json")))
+    assert.match(fs.readFileSync(path.join(site, "quartz.config.yaml"), "utf-8"), /my-plugin/)
+    assert.ok(!fs.existsSync(path.join(quartz, "quartz.config.yaml")))
+    // installed into Quartz's .quartz/plugins, where the build loads it
+    assert.ok(fs.existsSync(path.join(quartz, ".quartz", "plugins", "my-plugin")))
+
+    const list = run(quartz, ["plugin", "list", "--config", path.join(site, "quartz.config.yaml")])
+    assert.match(list.stdout, /my-plugin/)
+
+    const missing = run(quartz, ["plugin", "list", "-C", path.join(site, "nope.yaml")])
+    assert.strictEqual(missing.status, 1)
+    assert.match(missing.stderr, /Config file not found/)
   })
 })
