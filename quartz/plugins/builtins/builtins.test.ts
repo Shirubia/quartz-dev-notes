@@ -1168,6 +1168,10 @@ describe("fonts built-in", () => {
     assert.strictEqual(fontOriginOf({}, undefined), "googleFonts")
     assert.strictEqual(fontOriginOf({}, { fontOrigin: "local", cdnCaching: true }), "local")
     assert.strictEqual(
+      fontOriginOf({}, { fontOrigin: "upsetFonts", cdnCaching: true }),
+      "upsetFonts",
+    )
+    assert.strictEqual(
       fontOriginOf({}, { fontOrigin: "googleFonts", cdnCaching: false }),
       "selfHosted",
     )
@@ -1192,6 +1196,9 @@ describe("fonts built-in", () => {
     assert.match(head({}, theme), /fonts\.googleapis\.com\/css2\?family=Lora/)
     assert.doesNotMatch(head({ fontOrigin: "local" }, theme), /googleapis/)
     assert.doesNotMatch(head({}, { ...theme, fontOrigin: "local" }), /googleapis/)
+    const upsetFonts = head({}, { ...theme, fontOrigin: "upsetFonts" })
+    assert.match(upsetFonts, /fonts\.upset\.dev\/css2\?family=Lora/)
+    assert.doesNotMatch(upsetFonts, /fonts\.googleapis\.com/)
     const selfHosted = head({}, { ...theme, cdnCaching: false })
     assert.doesNotMatch(selfHosted, /googleapis/)
     assert.match(selfHosted, /static\/fonts\/quartz-fonts\.css/)

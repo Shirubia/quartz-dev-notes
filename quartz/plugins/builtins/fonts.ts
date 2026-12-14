@@ -81,6 +81,7 @@ const themeOf = (ctx: BuildCtx | undefined) => ctx?.cfg?.configuration?.theme as
 export function fontOriginOf(options: FontsConfig, theme: ThemeFontSettings): FontOrigin {
   if (options.fontOrigin) return options.fontOrigin
   if (theme?.fontOrigin === "local") return "local"
+  if (theme?.fontOrigin === "upsetFonts") return "upsetFonts"
   if (theme?.cdnCaching === false) return "selfHosted"
   return "googleFonts"
 }
@@ -405,15 +406,20 @@ export const Fonts: QuartzEmitterPlugin<FontsConfig> = (userOpts) => {
 
       let additionalHead: unknown[] = []
       const origin = fontOriginOf(options, themeOf(ctx))
-      if (origin === "googleFonts") {
-        const href = googleFontHref(resolveFontSpecs(options, typography))
+      if (origin === "googleFonts" || origin === "upsetFonts") {
+        const href = googleFontHref(resolveFontSpecs(options, typography), origin)
+        const provider = origin === "upsetFonts" ? "fonts.upset.dev" : "fonts.googleapis.com"
         additionalHead = [
-          h("link", { rel: "preconnect", href: "https://fonts.googleapis.com" }),
-          h("link", {
-            rel: "preconnect",
-            href: "https://fonts.gstatic.com",
-            crossOrigin: "anonymous",
-          }),
+          h("link", { rel: "preconnect", href: `https://${provider}` }),
+          ...(origin === "googleFonts"
+            ? [
+                h("link", {
+                  rel: "preconnect",
+                  href: "https://fonts.gstatic.com",
+                  crossOrigin: "anonymous",
+                }),
+              ]
+            : []),
           h("link", { rel: "stylesheet", href }),
         ]
       } else if (origin === "selfHosted") {
